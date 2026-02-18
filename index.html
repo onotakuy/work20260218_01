@@ -1,0 +1,918 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>歴史タイムライン地図アニメーター</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg: #0d0d1a;
+      --sidebar: #13132a;
+      --card: #1a1a35;
+      --text: #dde1f0;
+      --muted: #7a7fa0;
+      --border: rgba(255,255,255,0.08);
+      --accent: #e8944a;
+      --accent-glow: rgba(232, 148, 74, 0.4);
+    }
+
+    body {
+      font-family: 'Segoe UI', 'Helvetica Neue', Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      font-size: 14px;
+    }
+
+    /* ── Header ── */
+    header {
+      background: var(--sidebar);
+      padding: 10px 20px;
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      border-bottom: 1px solid var(--border);
+      flex-shrink: 0;
+      z-index: 500;
+    }
+    .header-icon { font-size: 1.6rem; }
+    header h1 { font-size: 1.05rem; font-weight: 700; color: #fff; letter-spacing: -0.01em; }
+    header p  { font-size: 0.72rem; color: var(--muted); margin-top: 1px; }
+
+    /* ── Layout ── */
+    .main { display: flex; flex: 1; overflow: hidden; }
+
+    /* ── Sidebar ── */
+    .sidebar {
+      width: 290px;
+      background: var(--sidebar);
+      display: flex;
+      flex-direction: column;
+      border-right: 1px solid var(--border);
+      flex-shrink: 0;
+      overflow: hidden;
+    }
+
+    .sidebar-section {
+      padding: 14px;
+      border-bottom: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+
+    .section-label {
+      font-size: 0.65rem;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.12em;
+      margin-bottom: 10px;
+      font-weight: 600;
+    }
+
+    .story-btn {
+      width: 100%;
+      padding: 10px 12px;
+      margin-bottom: 5px;
+      background: var(--card);
+      border: 1px solid transparent;
+      border-radius: 8px;
+      color: var(--text);
+      cursor: pointer;
+      text-align: left;
+      transition: all 0.2s ease;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .story-btn:hover { background: rgba(255,255,255,0.07); border-color: var(--border); }
+    .story-btn.active { border-color: var(--accent); background: rgba(232,148,74,0.08); }
+
+    .story-color-dot {
+      width: 10px; height: 10px;
+      border-radius: 50%;
+      flex-shrink: 0;
+      box-shadow: 0 0 6px currentColor;
+    }
+    .story-btn-text .name { font-weight: 600; font-size: 0.82rem; color: #fff; }
+    .story-btn-text .period { font-size: 0.7rem; color: var(--muted); margin-top: 1px; }
+
+    /* Story description */
+    .story-desc {
+      padding: 12px 14px;
+      font-size: 0.75rem;
+      color: var(--muted);
+      line-height: 1.6;
+      border-bottom: 1px solid var(--border);
+      flex-shrink: 0;
+      min-height: 0;
+    }
+
+    /* Event list */
+    .event-list {
+      flex: 1;
+      overflow-y: auto;
+      padding: 8px;
+    }
+    .event-list::-webkit-scrollbar { width: 3px; }
+    .event-list::-webkit-scrollbar-track { background: transparent; }
+    .event-list::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.15); border-radius: 2px; }
+
+    .event-item {
+      padding: 8px 10px;
+      margin-bottom: 3px;
+      border-radius: 7px;
+      border-left: 3px solid transparent;
+      cursor: pointer;
+      transition: all 0.25s ease;
+      opacity: 0.35;
+    }
+    .event-item.passed  { opacity: 0.65; }
+    .event-item.current {
+      opacity: 1;
+      border-left-color: var(--accent);
+      background: rgba(255,255,255,0.04);
+    }
+    .event-item:hover { background: rgba(255,255,255,0.05); opacity: 1; }
+
+    .event-year { font-size: 0.66rem; color: var(--muted); font-weight: 600; }
+    .event-city { font-size: 0.83rem; font-weight: 700; color: #fff; margin: 2px 0; }
+    .event-desc-preview {
+      font-size: 0.71rem;
+      color: var(--muted);
+      line-height: 1.4;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+
+    /* ── Map ── */
+    .map-container { flex: 1; position: relative; overflow: hidden; }
+    #map { width: 100%; height: 100%; background: #0a0a1a; }
+
+    /* Info card */
+    .info-card {
+      position: absolute;
+      top: 14px; right: 14px;
+      width: 270px;
+      background: rgba(8, 8, 24, 0.88);
+      backdrop-filter: blur(12px);
+      border: 1px solid rgba(255,255,255,0.12);
+      border-radius: 12px;
+      padding: 16px;
+      z-index: 400;
+      transition: opacity 0.35s ease, transform 0.35s ease;
+    }
+    .info-card.hidden { opacity: 0; transform: translateY(-6px); pointer-events: none; }
+
+    .info-card-dot {
+      display: inline-block;
+      width: 8px; height: 8px;
+      border-radius: 50%;
+      margin-right: 6px;
+      background: var(--accent);
+      animation: dotPulse 1.6s infinite;
+    }
+    @keyframes dotPulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.4; }
+    }
+
+    .info-card-year { font-size: 0.7rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.1em; margin-bottom: 5px; }
+    .info-card-city { font-size: 1.15rem; font-weight: 700; color: #fff; margin-bottom: 8px; }
+    .info-card-divider { height: 1px; background: var(--border); margin-bottom: 8px; }
+    .info-card-desc { font-size: 0.77rem; color: var(--muted); line-height: 1.65; }
+
+    /* Progress badge */
+    .progress-badge {
+      position: absolute;
+      bottom: 14px;
+      left: 14px;
+      background: rgba(8, 8, 24, 0.8);
+      backdrop-filter: blur(8px);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 5px 12px;
+      font-size: 0.72rem;
+      color: var(--muted);
+      z-index: 400;
+    }
+    .progress-badge strong { color: var(--accent); }
+
+    /* ── Timeline Bar ── */
+    .timeline-bar {
+      background: rgba(10, 10, 25, 0.97);
+      border-top: 1px solid var(--border);
+      padding: 12px 18px;
+      flex-shrink: 0;
+      z-index: 500;
+    }
+
+    .timeline-controls {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .btn-circle {
+      border-radius: 50%;
+      border: none;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: all 0.2s ease;
+      flex-shrink: 0;
+    }
+    .btn-play {
+      width: 42px; height: 42px;
+      background: var(--accent);
+      color: #fff;
+      font-size: 1rem;
+      box-shadow: 0 0 16px var(--accent-glow);
+    }
+    .btn-play:hover { transform: scale(1.1); box-shadow: 0 0 24px var(--accent-glow); }
+
+    .btn-restart {
+      width: 32px; height: 32px;
+      background: transparent;
+      border: 1px solid rgba(255,255,255,0.15);
+      color: var(--muted);
+      font-size: 0.9rem;
+    }
+    .btn-restart:hover { color: #fff; border-color: rgba(255,255,255,0.35); }
+
+    .slider-wrap {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .slider-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .current-date-label {
+      font-size: 0.8rem;
+      font-weight: 700;
+      color: var(--accent);
+      letter-spacing: 0.02em;
+    }
+    .event-count-label {
+      font-size: 0.68rem;
+      color: var(--muted);
+    }
+
+    /* Custom range slider */
+    .timeline-range {
+      width: 100%;
+      -webkit-appearance: none;
+      height: 5px;
+      border-radius: 3px;
+      outline: none;
+      cursor: pointer;
+      background: linear-gradient(to right, var(--accent) 0%, var(--accent) 0%, rgba(255,255,255,0.12) 0%);
+    }
+    .timeline-range::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      width: 18px; height: 18px;
+      border-radius: 50%;
+      background: #fff;
+      border: 3px solid var(--accent);
+      cursor: pointer;
+      box-shadow: 0 0 10px var(--accent-glow);
+      transition: transform 0.1s;
+    }
+    .timeline-range::-webkit-slider-thumb:hover { transform: scale(1.2); }
+    .timeline-range::-moz-range-thumb {
+      width: 18px; height: 18px;
+      border-radius: 50%;
+      background: #fff;
+      border: 3px solid var(--accent);
+      cursor: pointer;
+    }
+
+    .slider-footer {
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.67rem;
+      color: var(--muted);
+    }
+
+    /* Speed selector */
+    .speed-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      align-items: center;
+      flex-shrink: 0;
+    }
+    .speed-label { font-size: 0.62rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.08em; }
+    .speed-btns { display: flex; gap: 3px; }
+    .speed-btn {
+      padding: 3px 7px;
+      border-radius: 4px;
+      border: 1px solid rgba(255,255,255,0.12);
+      background: transparent;
+      color: var(--muted);
+      cursor: pointer;
+      font-size: 0.7rem;
+      transition: all 0.15s;
+    }
+    .speed-btn:hover { background: rgba(255,255,255,0.08); color: #fff; }
+    .speed-btn.active { background: rgba(232,148,74,0.15); border-color: var(--accent); color: var(--accent); }
+
+    /* Leaflet custom markers */
+    .marker-current {
+      width: 22px; height: 22px;
+      border-radius: 50%;
+      background: white;
+      border: 3px solid var(--accent);
+      box-shadow: 0 0 0 4px rgba(232,148,74,0.25), 0 0 18px rgba(232,148,74,0.6);
+      animation: markerPulse 1.8s infinite;
+    }
+    @keyframes markerPulse {
+      0%   { box-shadow: 0 0 0 4px rgba(232,148,74,0.3),  0 0 18px rgba(232,148,74,0.5); }
+      50%  { box-shadow: 0 0 0 10px rgba(232,148,74,0.0), 0 0 28px rgba(232,148,74,0.3); }
+      100% { box-shadow: 0 0 0 4px rgba(232,148,74,0.3),  0 0 18px rgba(232,148,74,0.5); }
+    }
+
+    .marker-event {
+      width: 10px; height: 10px;
+      border-radius: 50%;
+      border: 2px solid rgba(255,255,255,0.8);
+      background: var(--accent);
+      box-shadow: 0 0 6px rgba(0,0,0,0.5);
+    }
+    .marker-event.future {
+      opacity: 0.3;
+      background: #555;
+      border-color: #666;
+    }
+
+    /* Leaflet overrides */
+    .leaflet-container { background: #0a0a1a; }
+    .leaflet-control-zoom a {
+      background: rgba(20, 20, 40, 0.9) !important;
+      color: var(--text) !important;
+      border-color: var(--border) !important;
+    }
+    .leaflet-control-zoom a:hover { background: rgba(40,40,70,0.9) !important; }
+    .leaflet-control-attribution {
+      background: rgba(0,0,0,0.5) !important;
+      color: #555 !important;
+      font-size: 10px !important;
+    }
+    .leaflet-control-attribution a { color: #666 !important; }
+  </style>
+</head>
+<body>
+
+<header>
+  <div class="header-icon">🗺️</div>
+  <div>
+    <h1>歴史タイムライン地図アニメーター</h1>
+    <p>歴史的な出来事・著名人の移動をタイムライン形式でアニメーション再生</p>
+  </div>
+</header>
+
+<div class="main">
+  <!-- Sidebar -->
+  <div class="sidebar">
+    <div class="sidebar-section">
+      <div class="section-label">ストーリーを選択</div>
+      <div id="storyButtons"></div>
+    </div>
+    <div class="story-desc" id="storyDesc"></div>
+    <div class="section-label" style="padding:10px 14px 0; flex-shrink:0;">地点一覧</div>
+    <div class="event-list" id="eventList"></div>
+  </div>
+
+  <!-- Map -->
+  <div class="map-container">
+    <div id="map"></div>
+
+    <div class="info-card hidden" id="infoCard">
+      <div class="info-card-year" id="infoYear"><span class="info-card-dot"></span><span id="infoYearText"></span></div>
+      <div class="info-card-city" id="infoCity"></div>
+      <div class="info-card-divider"></div>
+      <div class="info-card-desc" id="infoDesc"></div>
+    </div>
+
+    <div class="progress-badge" id="progressBadge">
+      地点 <strong id="eventProgress">0</strong> / <span id="eventTotal">0</span>
+    </div>
+  </div>
+</div>
+
+<!-- Timeline -->
+<div class="timeline-bar">
+  <div class="timeline-controls">
+    <button class="btn-circle btn-restart" id="btnRestart" title="最初から">↩</button>
+    <button class="btn-circle btn-play" id="btnPlay" title="再生/一時停止">▶</button>
+
+    <div class="slider-wrap">
+      <div class="slider-header">
+        <span class="current-date-label" id="currentDate">―</span>
+        <span class="event-count-label" id="eventCountLabel"></span>
+      </div>
+      <input type="range" class="timeline-range" id="timelineRange" min="0" max="1000" value="0">
+      <div class="slider-footer">
+        <span id="dateStart">―</span>
+        <span id="dateEnd">―</span>
+      </div>
+    </div>
+
+    <div class="speed-wrap">
+      <span class="speed-label">速度</span>
+      <div class="speed-btns" id="speedBtns">
+        <button class="speed-btn" data-speed="0.5">½x</button>
+        <button class="speed-btn active" data-speed="1">1x</button>
+        <button class="speed-btn" data-speed="2">2x</button>
+        <button class="speed-btn" data-speed="5">5x</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+// ─────────────────────────────────────────────
+//  DATA
+// ─────────────────────────────────────────────
+const STORIES = {
+  marco_polo: {
+    name: "マルコ・ポーロの旅",
+    period: "1271〜1295年",
+    description: "ヴェネツィアの商人マルコ・ポーロが父・叔父と共に東方を旅した約24年間の記録。後に「東方見聞録」としてまとめられ、ヨーロッパ人に東洋の驚異を伝えた。",
+    color: "#e8944a",
+    center: [40, 70], zoom: 3,
+    events: [
+      { year:1271, month: 9, lat:45.44, lng:12.32, city:"ヴェネツィア（出発）",        desc:"父ニコロ・叔父マフェオとともにヴェネツィアを出発。東方への壮大な冒険が始まる。" },
+      { year:1271, month:11, lat:36.89, lng:30.71, city:"アンタルヤ（トルコ）",         desc:"アナトリア半島を南東へ横断。地中海性気候の温暖な都市を通過する。" },
+      { year:1272, month: 2, lat:32.93, lng:35.07, city:"アッコン（イスラエル）",        desc:"教皇の使節に合流するため聖地アッコンに立ち寄る。十字軍の拠点として栄えた港湾都市。" },
+      { year:1272, month: 8, lat:27.37, lng:56.27, city:"ホルムズ（イラン）",            desc:"ペルシャ湾口のホルムズに到達。インド洋航路の起点だが船の品質が悪く、陸路を選択する。" },
+      { year:1273, month: 4, lat:36.76, lng:66.90, city:"バルフ（アフガニスタン）",      desc:"古代の要衝バルフを通過。ヒンドゥークシュ山脈の麓で高山病と戦いながら進む。" },
+      { year:1274, month: 2, lat:39.47, lng:75.99, city:"カシュガル（中国新疆）",        desc:"シルクロードの十字路カシュガルに到達。東西の商人が行き交う活気ある市場に驚く。" },
+      { year:1275, month: 4, lat:40.91, lng:111.65, city:"フフホト（中国内蒙古）",       desc:"ゴビ砂漠を越え内モンゴルへ。過酷な砂漠横断の末、緑豊かな草原に辿り着く。" },
+      { year:1275, month: 8, lat:39.90, lng:116.41, city:"カンバリク（北京）",            desc:"フビライ・ハンの宮廷に到着。大ハンに丁重に迎えられ、宮廷生活が始まる。" },
+      { year:1278, month: 3, lat:30.57, lng:104.07, city:"成都（中国四川）",              desc:"フビライ・ハンの使者として中国各地を視察。豊かな農業都市の繁栄を目の当たりにする。" },
+      { year:1281, month: 6, lat:22.40, lng:114.11, city:"カンフー（広東省）",            desc:"南中国の港湾都市を視察。インドや東南アジアとの活発な海上貿易を観察する。" },
+      { year:1285, month: 3, lat:16.04, lng:108.22, city:"ダナン付近（ベトナム）",        desc:"東南アジアへ旅する。チャンパ王国の象軍や香辛料貿易の豊かさに目を見張る。" },
+      { year:1292, month: 1, lat:27.37, lng:56.27, city:"ホルムズ（帰路）",              desc:"16年間の中国滞在を終え帰途へ。ペルシャ王妃に嫁ぐ花嫁一行を護衛する海路の旅。" },
+      { year:1294, month: 6, lat:41.01, lng:28.98, city:"コンスタンティノープル",         desc:"ビザンツ帝国の首都を訪問。ヨーロッパへの帰途で多くの知人と再会する。" },
+      { year:1295, month:11, lat:45.44, lng:12.32, city:"ヴェネツィア（帰還）",          desc:"24年ぶりに故郷へ帰還。旅の記録が後に「東方見聞録（百万の書）」として世界に広まる。" }
+    ]
+  },
+
+  napoleon: {
+    name: "ナポレオンの軍事遠征",
+    period: "1796〜1815年",
+    description: "フランス革命の英雄ナポレオン・ボナパルトが繰り広げた主要な軍事作戦と政治的移動。ヨーロッパ全土を席巻した覇者の栄光と転落の軌跡。",
+    color: "#4a9ae8",
+    center: [48, 15], zoom: 4,
+    events: [
+      { year:1796, month: 3, lat:43.71, lng: 7.26, city:"ニース（出発）",                desc:"イタリア遠征軍司令官に任命。疲弊した革命軍を鼓舞し「富と栄光を与えてやる」と宣言して進軍開始。" },
+      { year:1796, month: 5, lat:45.46, lng: 9.19, city:"ミラノ（イタリア）",             desc:"ロンバルディア平原でオーストリア軍を連破。ミラノに凱旋入城し、イタリア北部を制圧。" },
+      { year:1797, month: 4, lat:48.20, lng:16.37, city:"ウィーン（迫撃）",               desc:"オーストリア領内深く進攻しウィーンに迫る。カンポ・フォルミオ条約でオーストリアと和平。" },
+      { year:1798, month: 7, lat:30.04, lng:31.24, city:"カイロ（エジプト）",             desc:"エジプト遠征。ピラミッドの戦いでマムルーク軍を撃破し「ピラミッドの頂から4000年の歴史が君たちを見ている」と演説。" },
+      { year:1799, month:11, lat:48.86, lng: 2.35, city:"パリ（ブリュメール18日）",       desc:"エジプトから急遽帰国。ブリュメール18日のクーデターで統領政府を樹立し第一執政に就任。" },
+      { year:1800, month: 6, lat:44.89, lng: 8.62, city:"マレンゴ（イタリア）",           desc:"グラン＝サン＝ベルナール峠を越えてイタリアへ再侵攻。マレンゴの戦いで劇的な逆転勝利。" },
+      { year:1804, month:12, lat:48.85, lng: 2.35, city:"パリ（皇帝戴冠）",              desc:"ノートルダム大聖堂でフランス皇帝として戴冠。教皇の手から冠を奪い自ら頭に載せた。" },
+      { year:1805, month:12, lat:49.14, lng:16.90, city:"アウステルリッツ（チェコ）",    desc:"「三帝会戦」。ロシア・オーストリア連合軍を圧倒的な作戦で撃滅。ナポレオンの最高傑作と称される大勝利。" },
+      { year:1806, month:10, lat:52.52, lng:13.40, city:"ベルリン（プロイセン）",         desc:"イエナ・アウエルシュタットの戦いでプロイセン軍を壊滅。ベルリンに凱旋入城し大陸封鎖令を発布。" },
+      { year:1807, month: 7, lat:52.23, lng:21.01, city:"ワルシャワ（ポーランド）",       desc:"ティルジット条約でロシアのアレクサンドル1世と会談。ナポレオン体制の絶頂期を迎える。" },
+      { year:1812, month: 9, lat:55.76, lng:37.62, city:"モスクワ（ロシア）",             desc:"60万の大軍でロシアに侵攻。モスクワ占領に成功するもロシア軍の撤退・焦土作戦と冬将軍に苦しみ壊滅的撤退。" },
+      { year:1813, month:10, lat:51.34, lng:12.37, city:"ライプツィヒ（諸国民の戦い）",   desc:"プロイセン・ロシア・オーストリア・スウェーデンの大連合軍に敗北。3日間の激戦でフランスへ撤退を余儀なくされる。" },
+      { year:1814, month: 4, lat:48.86, lng: 2.35, city:"パリ（退位・流刑）",             desc:"連合軍のパリ占領により退位。エルバ島への流刑が決定。「頭があれば大きな帽子はいらない」と言い残す。" },
+      { year:1815, month: 3, lat:48.86, lng: 2.35, city:"パリ（百日天下）",              desc:"エルバ島を脱出し南フランスに上陸。軍隊を引き連れパリへ凱旋。100日間だけ再び皇帝の座に就く。" },
+      { year:1815, month: 6, lat:50.68, lng: 4.41, city:"ワーテルロー（ベルギー）",       desc:"ウェリントン公率いる連合軍に決定的敗北。「不可能とは愚か者の辞書にある言葉だ」と言った男の最後の戦い。" }
+    ]
+  },
+
+  alexander: {
+    name: "アレクサンドロス大王の東征",
+    period: "BC334〜BC323年",
+    description: "マケドニア王アレクサンドロス3世による史上最大の征服行。わずか33歳で生涯を終えるまでに、ギリシャからエジプト・ペルシャ・中央アジア・インドに至る大帝国を築いた。",
+    color: "#a04ae8",
+    center: [35, 55], zoom: 3,
+    events: [
+      { year:-334, month: 4, lat:40.78, lng:22.41, city:"ペッラ（マケドニア）",           desc:"20歳で即位したアレクサンドロスが東征を開始。父フィリッポス2世から受け継いだ精鋭マケドニア軍を率いる。" },
+      { year:-334, month: 5, lat:39.96, lng:26.24, city:"トロイア（トルコ）",             desc:"ヘレスポントスを渡りアジアへ。英雄アキレウスの墓を訪れ供物を捧げ、自らをアキレウスになぞらえる。" },
+      { year:-334, month: 5, lat:40.37, lng:27.10, city:"グラニコス河（トルコ）",         desc:"グラニコスの戦い。ペルシャ軍との最初の大規模会戦に勝利。アナトリア半島の西部を一挙に制圧する。" },
+      { year:-333, month:11, lat:36.80, lng:36.18, city:"イッソス（トルコ南部）",         desc:"イッソスの戦い。ダレイオス3世率いる数十万のペルシャ大軍を破り、ダレイオスの家族を捕虜にする。" },
+      { year:-332, month: 8, lat:33.51, lng:36.29, city:"ダマスカス（シリア）",           desc:"フェニキア沿岸を南下しダマスカスを制圧。ペルシャの財宝を手に入れ、各地の都市が続々と降伏する。" },
+      { year:-332, month:11, lat:29.87, lng:31.22, city:"メンフィス（エジプト）",         desc:"エジプトに侵入。ペルシャの圧政から解放された民衆に歓迎され、神オシリスの後継者・ファラオとして戴冠。" },
+      { year:-331, month: 4, lat:31.20, lng:29.89, city:"アレクサンドリア（建設）",       desc:"地中海沿岸に自らの名を冠した都市アレクサンドリアを建設。後に古代世界最大の学術都市となる。" },
+      { year:-331, month:10, lat:36.37, lng:43.10, city:"ガウガメラ（イラク）",           desc:"ガウガメラの戦い。最後の決戦でダレイオス3世の100万大軍を壊滅。アケメネス朝ペルシャが滅亡する。" },
+      { year:-330, month: 1, lat:32.54, lng:44.42, city:"バビロン",                       desc:"世界最大の都市バビロンへ凱旋入城。ペルシャ帝国の首都で東西文明の融合という壮大な夢を抱く。" },
+      { year:-330, month: 4, lat:29.94, lng:52.89, city:"ペルセポリス（イラン）",         desc:"ペルシャ帝国の儀礼首都ペルセポリスを占領・焼却。クセルクセスのアテネ焼討ちへの復讐とされる。" },
+      { year:-329, month: 6, lat:36.71, lng:67.11, city:"バクトラ（アフガニスタン）",     desc:"中央アジアへ進出。バクトリア・ソグディアナを征服し現地の貴族ロクサネと結婚。東西融合策を進める。" },
+      { year:-327, month: 5, lat:34.56, lng:69.21, city:"カブール付近（アフガニスタン）", desc:"インドへ向けて出発。ヒンドゥークシュ山脈を越える壮大な行軍。「世界の果て」を目指して進む。" },
+      { year:-326, month: 5, lat:32.93, lng:73.66, city:"ヒュダスペス河（パキスタン）",   desc:"インドの王ポロスと激戦。戦象を擁する敵軍を撃破するも、ここで兵士たちが反乱。東征の最東端となる。" },
+      { year:-325, month: 9, lat:24.86, lng:67.00, city:"カラチ付近（パキスタン）",       desc:"インダス川を下りアラビア海へ。艦隊と陸軍に分かれ、灼熱のゲドロシア砂漠を越えて帰途につく。" },
+      { year:-323, month: 6, lat:32.54, lng:44.42, city:"バビロン（崩御）",               desc:"バビロンにて熱病で倒れ32歳で崩御。後継者を「最もふさわしい者に」と言い遺したとされる。史上最大の征服者の生涯が幕を閉じた。" }
+    ]
+  },
+
+  silk_road: {
+    name: "シルクロードの交易路",
+    period: "1世紀〜5世紀",
+    description: "古代の東西を結ぶ交易路「シルクロード」の主要拠点を辿る旅。絹・香辛料・ガラス・文化が行き交った人類史上最初のグローバル交易ネットワーク。",
+    color: "#4ae88a",
+    center: [38, 65], zoom: 3,
+    events: [
+      { year:  1, month:1, lat:39.91, lng:116.39, city:"長安（中国・西安）",              desc:"漢王朝の首都長安。シルクロードの東の起点。世界最大の都市として絹の生産・輸出を一手に担う。" },
+      { year:  1, month:3, lat:36.09, lng:103.79, city:"蘭州（甘粛省）",                  desc:"黄河の渡河点として重要な中継地。西域への玄関口として隊商が行き来する。" },
+      { year:  1, month:5, lat:40.14, lng:94.66, city:"敦煌（莫高窟）",                    desc:"シルクロードの要衝。砂漠への入口に建てられた仏教美術の宝庫「莫高窟」がある。" },
+      { year:  1, month:7, lat:39.47, lng:75.99, city:"カシュガル（新疆）",               desc:"天山南路と西域南道の分岐点。東西の商人が集まる巨大市場。" },
+      { year:  1, month:9, lat:39.65, lng:66.97, city:"サマルカンド（ウズベキスタン）",   desc:"「青の都」サマルカンド。ソグド商人の拠点として繁栄。世界中の商品が集まる国際都市。" },
+      { year:  1, month:11, lat:35.68, lng:51.42, city:"エクバタナ（イラン）",             desc:"メディア・パルティア王国の夏の都。東西文明の融合が見られる豊かな商業都市。" },
+      { year:  2, month:1, lat:36.37, lng:43.16, city:"ニネヴェ（イラク）",               desc:"メソポタミア文明の要地。東方の絹・香辛料と西方のガラス・ワインが交換される。" },
+      { year:  2, month:3, lat:36.19, lng:37.16, city:"アレッポ（シリア）",               desc:"地中海と内陸を結ぶ要衝。様々な民族・宗教が共存する国際的な商業都市。" },
+      { year:  2, month:5, lat:33.51, lng:36.29, city:"ダマスカス（シリア）",             desc:"「ジャスミンの都」ダマスカス。絹の織物産地として名高く、アラビア商人の本拠地。" },
+      { year:  2, month:7, lat:32.08, lng:34.78, city:"カイサリア（イスラエル）",         desc:"ローマ帝国の港湾都市。地中海貿易の東端拠点として絹・香辛料・宝石が荷下ろしされる。" },
+      { year:  2, month:9, lat:36.86, lng:30.71, city:"アンタルヤ（トルコ）",             desc:"地中海沿岸の貿易港。ローマ帝国の主要港として多数の商船が行き来する。" },
+      { year:  2, month:11, lat:41.01, lng:28.98, city:"コンスタンティノープル",          desc:"東西貿易の要衝。後にローマ帝国の首都となり、シルクロードの終着点として繁栄する。" },
+      { year:  3, month:1, lat:41.90, lng:12.50, city:"ローマ（西の終点）",               desc:"シルクロードの西の終点「永遠の都」ローマ。中国の絹は最終的にここへ届き、皇帝や貴族が纏った。" }
+    ]
+  }
+};
+
+// ─────────────────────────────────────────────
+//  MAP INIT
+// ─────────────────────────────────────────────
+const map = L.map('map', {
+  center: [40, 50],
+  zoom: 3,
+  zoomControl: true,
+  attributionControl: true
+});
+
+L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+  attribution: '© <a href="https://www.openstreetmap.org/">OpenStreetMap</a> © <a href="https://carto.com/">CARTO</a>',
+  subdomains: 'abcd',
+  maxZoom: 19
+}).addTo(map);
+
+// ─────────────────────────────────────────────
+//  STATE
+// ─────────────────────────────────────────────
+let storyKey = 'marco_polo';
+let progress = 0;       // 0..1
+let playing  = false;
+let speed    = 1;
+let lastTs   = null;
+const BASE_MS = 70000;  // 70s full play at 1x
+
+let layers = { path: null, futurePath: null, currentMarker: null, eventMarkers: [] };
+
+// ─────────────────────────────────────────────
+//  HELPERS
+// ─────────────────────────────────────────────
+function getTime(e) { return e.year * 12 + (e.month || 6); }
+
+function formatYear(y) {
+  return y < 0 ? `BC${Math.abs(y)}年` : `${y}年`;
+}
+
+function formatDate(y, m) {
+  const mn = ['1月','2月','3月','4月','5月','6月','7月','8月','9月','10月','11月','12月'];
+  return `${formatYear(y)} ${mn[(m||1)-1]}`;
+}
+
+function getStoryTimeRange(story) {
+  const times = story.events.map(getTime);
+  return { tMin: Math.min(...times), tMax: Math.max(...times) };
+}
+
+function getStateAtProgress(p) {
+  const story = STORIES[storyKey];
+  const { tMin, tMax } = getStoryTimeRange(story);
+  const tCurrent = tMin + p * (tMax - tMin);
+
+  const passedEvents = story.events.filter(e => getTime(e) <= tCurrent);
+  const nextIdx = story.events.findIndex(e => getTime(e) > tCurrent);
+
+  let currentPos;
+  if (nextIdx <= 0) {
+    const e = nextIdx === 0 ? story.events[0] : story.events[story.events.length - 1];
+    currentPos = [e.lat, e.lng];
+  } else {
+    const prev = story.events[nextIdx - 1];
+    const next = story.events[nextIdx];
+    const t = (tCurrent - getTime(prev)) / (getTime(next) - getTime(prev));
+    currentPos = [prev.lat + t * (next.lat - prev.lat), prev.lng + t * (next.lng - prev.lng)];
+  }
+
+  const currentYear  = Math.floor(tCurrent / 12);
+  const currentMonth = ((tCurrent % 12) + 12) % 12 + 1;
+
+  return { passedEvents, currentPos, currentYear, currentMonth, nextIdx, tCurrent };
+}
+
+// ─────────────────────────────────────────────
+//  RENDER MAP
+// ─────────────────────────────────────────────
+function clearLayers() {
+  if (layers.path)          { map.removeLayer(layers.path); layers.path = null; }
+  if (layers.futurePath)    { map.removeLayer(layers.futurePath); layers.futurePath = null; }
+  if (layers.currentMarker) { map.removeLayer(layers.currentMarker); layers.currentMarker = null; }
+  layers.eventMarkers.forEach(m => map.removeLayer(m));
+  layers.eventMarkers = [];
+}
+
+function renderMap(p) {
+  const story = STORIES[storyKey];
+  const { passedEvents, currentPos, nextIdx } = getStateAtProgress(p);
+  const color = story.color;
+
+  clearLayers();
+
+  // Past path
+  if (passedEvents.length >= 1) {
+    const coords = passedEvents.map(e => [e.lat, e.lng]);
+    coords.push(currentPos);
+    layers.path = L.polyline(coords, {
+      color, weight: 3, opacity: 0.85, lineJoin: 'round'
+    }).addTo(map);
+  }
+
+  // Future path (dashed)
+  if (nextIdx !== -1) {
+    const futureCoords = [currentPos, ...story.events.slice(nextIdx).map(e => [e.lat, e.lng])];
+    layers.futurePath = L.polyline(futureCoords, {
+      color, weight: 2, opacity: 0.2, dashArray: '6 8'
+    }).addTo(map);
+  }
+
+  // Event markers
+  story.events.forEach((e, i) => {
+    const isPassed = passedEvents.includes(e);
+    const div = document.createElement('div');
+    div.className = 'marker-event' + (isPassed ? '' : ' future');
+    div.style.setProperty('--accent', color);
+    if (isPassed) div.style.background = color;
+    const icon = L.divIcon({ html: div, className: '', iconSize: [10, 10], iconAnchor: [5, 5] });
+    const marker = L.marker([e.lat, e.lng], { icon, zIndexOffset: isPassed ? 10 : 0 }).addTo(map);
+    marker.bindTooltip(`<b>${e.city}</b><br>${formatYear(e.year)}`, {
+      className: 'leaflet-tooltip-dark', direction: 'top', offset: [0, -8]
+    });
+    layers.eventMarkers.push(marker);
+  });
+
+  // Current position marker
+  const curDiv = document.createElement('div');
+  curDiv.className = 'marker-current';
+  curDiv.style.setProperty('--accent', color);
+  curDiv.style.borderColor = color;
+  curDiv.style.boxShadow = `0 0 0 4px ${color}44, 0 0 18px ${color}88`;
+  const curIcon = L.divIcon({ html: curDiv, className: '', iconSize: [22, 22], iconAnchor: [11, 11] });
+  layers.currentMarker = L.marker(currentPos, { icon: curIcon, zIndexOffset: 1000 }).addTo(map);
+}
+
+// ─────────────────────────────────────────────
+//  RENDER UI
+// ─────────────────────────────────────────────
+function renderSidebarButtons() {
+  const wrap = document.getElementById('storyButtons');
+  wrap.innerHTML = '';
+  Object.entries(STORIES).forEach(([key, s]) => {
+    const btn = document.createElement('button');
+    btn.className = 'story-btn' + (key === storyKey ? ' active' : '');
+    btn.innerHTML = `
+      <div class="story-color-dot" style="background:${s.color};color:${s.color}"></div>
+      <div class="story-btn-text">
+        <div class="name">${s.name}</div>
+        <div class="period">${s.period}</div>
+      </div>`;
+    btn.addEventListener('click', () => loadStory(key));
+    wrap.appendChild(btn);
+  });
+}
+
+function renderEventList() {
+  const story = STORIES[storyKey];
+  const { passedEvents, nextIdx } = getStateAtProgress(progress);
+  const list = document.getElementById('eventList');
+
+  list.innerHTML = '';
+  story.events.forEach((e, i) => {
+    const isPassed  = passedEvents.includes(e);
+    const isCurrent = isPassed && (i === passedEvents.length - 1);
+    const div = document.createElement('div');
+    div.className = 'event-item' + (isPassed ? ' passed' : '') + (isCurrent ? ' current' : '');
+    div.innerHTML = `
+      <div class="event-year">${formatDate(e.year, e.month)}</div>
+      <div class="event-city">${e.city}</div>
+      <div class="event-desc-preview">${e.desc}</div>`;
+    div.addEventListener('click', () => {
+      const story2 = STORIES[storyKey];
+      const { tMin, tMax } = getStoryTimeRange(story2);
+      const t = getTime(e);
+      progress = Math.max(0, Math.min(1, (t - tMin) / (tMax - tMin)));
+      updateAll();
+    });
+    list.appendChild(div);
+    if (isCurrent) {
+      setTimeout(() => div.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 0);
+    }
+  });
+}
+
+function updateInfoCard() {
+  const story = STORIES[storyKey];
+  const { passedEvents } = getStateAtProgress(progress);
+  const card = document.getElementById('infoCard');
+
+  if (passedEvents.length === 0) {
+    card.classList.add('hidden');
+    return;
+  }
+  const last = passedEvents[passedEvents.length - 1];
+  card.classList.remove('hidden');
+  document.getElementById('infoYearText').textContent = formatDate(last.year, last.month);
+  document.getElementById('infoCity').textContent = last.city;
+  document.getElementById('infoDesc').textContent = last.desc;
+  // accent color
+  document.querySelector('.info-card-dot').style.background = story.color;
+}
+
+function updateCurrentDateLabel() {
+  const story = STORIES[storyKey];
+  const { currentYear, currentMonth } = getStateAtProgress(progress);
+  document.getElementById('currentDate').textContent = formatDate(currentYear, currentMonth);
+  document.getElementById('currentDate').style.color = story.color;
+}
+
+function updateSliderGradient() {
+  const story = STORIES[storyKey];
+  const pct = progress * 100;
+  const range = document.getElementById('timelineRange');
+  range.style.background = `linear-gradient(to right, ${story.color} 0%, ${story.color} ${pct}%, rgba(255,255,255,0.12) ${pct}%)`;
+  range.value = Math.round(progress * 1000);
+}
+
+function updateProgressBadge() {
+  const story = STORIES[storyKey];
+  const { passedEvents } = getStateAtProgress(progress);
+  document.getElementById('eventProgress').textContent = passedEvents.length;
+  document.getElementById('eventTotal').textContent = story.events.length;
+}
+
+function updateTimelineLabels() {
+  const story = STORIES[storyKey];
+  const e0 = story.events[0];
+  const eN = story.events[story.events.length - 1];
+  document.getElementById('dateStart').textContent = formatDate(e0.year, e0.month);
+  document.getElementById('dateEnd').textContent   = formatDate(eN.year, eN.month);
+  document.getElementById('eventCountLabel').textContent = `全 ${story.events.length} 地点`;
+}
+
+function updateAll() {
+  renderMap(progress);
+  renderEventList();
+  updateInfoCard();
+  updateCurrentDateLabel();
+  updateSliderGradient();
+  updateProgressBadge();
+}
+
+// ─────────────────────────────────────────────
+//  STORY LOAD
+// ─────────────────────────────────────────────
+function loadStory(key) {
+  storyKey  = key;
+  progress  = 0;
+  playing   = false;
+  lastTs    = null;
+  updatePlayBtn();
+
+  const story = STORIES[key];
+  document.getElementById('storyDesc').textContent = story.description;
+
+  // accent color via CSS var
+  document.documentElement.style.setProperty('--accent', story.color);
+  document.getElementById('currentDate').style.color = story.color;
+  document.querySelector('.btn-play').style.background = story.color;
+  document.querySelector('.btn-play').style.boxShadow = `0 0 16px ${story.color}66`;
+
+  renderSidebarButtons();
+  updateTimelineLabels();
+  updateAll();
+
+  // Fit map
+  const bounds = story.events.map(e => [e.lat, e.lng]);
+  map.fitBounds(bounds, { padding: [50, 50], maxZoom: 6 });
+}
+
+// ─────────────────────────────────────────────
+//  ANIMATION LOOP
+// ─────────────────────────────────────────────
+function tick(ts) {
+  if (!playing) return;
+  if (lastTs !== null) {
+    const dt = ts - lastTs;
+    progress += (dt / BASE_MS) * speed;
+    if (progress >= 1) {
+      progress = 1;
+      playing = false;
+      updatePlayBtn();
+    }
+    updateAll();
+  }
+  lastTs = ts;
+  if (playing) requestAnimationFrame(tick);
+}
+
+function updatePlayBtn() {
+  document.getElementById('btnPlay').textContent = playing ? '⏸' : '▶';
+}
+
+function togglePlay() {
+  playing = !playing;
+  updatePlayBtn();
+  if (playing) {
+    if (progress >= 1) progress = 0;
+    lastTs = null;
+    requestAnimationFrame(tick);
+  }
+}
+
+// ─────────────────────────────────────────────
+//  CONTROLS
+// ─────────────────────────────────────────────
+document.getElementById('btnPlay').addEventListener('click', togglePlay);
+
+document.getElementById('btnRestart').addEventListener('click', () => {
+  progress = 0;
+  playing  = false;
+  lastTs   = null;
+  updatePlayBtn();
+  updateAll();
+});
+
+document.addEventListener('keydown', e => {
+  if (e.code === 'Space' && e.target.tagName !== 'INPUT') {
+    e.preventDefault();
+    togglePlay();
+  }
+  if (e.code === 'ArrowRight') {
+    progress = Math.min(1, progress + 0.02);
+    updateAll();
+  }
+  if (e.code === 'ArrowLeft') {
+    progress = Math.max(0, progress - 0.02);
+    updateAll();
+  }
+});
+
+const range = document.getElementById('timelineRange');
+let dragging = false;
+range.addEventListener('mousedown', () => { dragging = true; playing = false; updatePlayBtn(); });
+range.addEventListener('touchstart', () => { dragging = true; playing = false; updatePlayBtn(); });
+range.addEventListener('input', () => {
+  progress = parseInt(range.value) / 1000;
+  updateAll();
+});
+window.addEventListener('mouseup',  () => { dragging = false; });
+window.addEventListener('touchend', () => { dragging = false; });
+
+document.getElementById('speedBtns').addEventListener('click', e => {
+  const btn = e.target.closest('[data-speed]');
+  if (!btn) return;
+  speed = parseFloat(btn.dataset.speed);
+  document.querySelectorAll('.speed-btn').forEach(b => b.classList.toggle('active', b === btn));
+});
+
+// ─────────────────────────────────────────────
+//  INIT
+// ─────────────────────────────────────────────
+loadStory('marco_polo');
+
+// Leaflet tooltip dark style
+const style = document.createElement('style');
+style.textContent = `
+  .leaflet-tooltip-dark {
+    background: rgba(8,8,24,0.92);
+    border: 1px solid rgba(255,255,255,0.12);
+    color: #dde1f0;
+    font-size: 12px;
+    font-family: 'Segoe UI', sans-serif;
+    border-radius: 6px;
+    padding: 5px 10px;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.4);
+  }
+  .leaflet-tooltip-dark::before { display: none; }
+`;
+document.head.appendChild(style);
+</script>
+</body>
+</html>
